@@ -1,0 +1,772 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#06040b">
+<meta name="description" content="A moonlit rose bouquet that blooms, ties itself and types its own source. Drawn live in the browser.">
+<title>Bloom — a bouquet, live</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    overflow: hidden;
+    background: #06040b;
+    background-image: radial-gradient(120% 70% at 50% 32%, #100c1e 0%, #08060f 55%, #040308 100%);
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  canvas {
+    display: block;
+    background: #050409;
+    box-shadow: 0 0 80px rgba(120, 40, 90, 0.10);
+  }
+</style>
+</head>
+<body>
+<canvas id="stage" width="720" height="1280" aria-label="Animated rose bouquet"></canvas>
+<script>window.__BOUQUET_SRC__ = "# pip install numpy pillow   (+ ffmpeg installed)\nimport math, random, subprocess\nimport numpy as np\nfrom PIL import Image, ImageDraw, ImageFilter, ImageFont\n\nW, H, FPS, FRAMES = 720, 1280, 30, 450\nrandom.seed(7); rng = np.random.default_rng(7)\n\ndef clamp(x): return max(0.0, min(1.0, x))\ndef ease(x): x = clamp(x); return x*x*(3-2*x)\ndef mix(a, b, t): return tuple(int(p+(q-p)*t) for p, q in zip(a, b))\n\n# ---------- one rose: layers of shaded petals ----------\ndef make_rose(S=240):\n    im = Image.new('RGBA', (S, S))\n    c = S/2\n    layers = 7\n    for i in range(layers):\n        f = i/(layers-1)\n        R = S*.47*(1-.82*f)\n        n = 5 if i < 4 else 3\n        base = random.uniform(0, 6.3) + i*1.1\n        for k in range(n):\n            a = base + k*2*math.pi/n + random.uniform(-.15, .15)\n            span = 2*math.pi/n*1.35\n            pts = [(c, c)]\n            for j in range(25):\n                u = j/24\n                th = a - span/2 + span*u\n                r = R*(.72 + .28*math.sin(math.pi*u)**.5 + .025*math.sin(u*14))\n                pts.append((c + r*math.cos(th), c + r*math.sin(th)))\n            shadow = Image.new('RGBA', (S, S))\n            ImageDraw.Draw(shadow).polygon(pts, fill=(60, 0, 30, 150))\n            im.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(5)))\n            light = .5 + .5*math.cos(a + 2.2)           # light from top-left\n            edge = mix((208, 62, 118), (255, 180, 205), light)\n            deep = mix((112, 14, 62), (196, 52, 108), light)\n            petal = Image.new('RGBA', (S, S))\n            d = ImageDraw.Draw(petal)\n            for s in range(10):                          # soft gradient\n                q = 1 - s*.085\n                d.polygon([(c+(x-c)*q, c+(y-c)*q) for x, y in pts],\n                          fill=mix(edge, deep, s/9) + (255,))\n            d.line(pts[1:], fill=(255, 216, 229, 235), width=3, joint='curve')\n            im.alpha_composite(petal)\n    d = ImageDraw.Draw(im)\n    spiral = []\n    for j in range(90):                                  # tight centre\n        u = j/89\n        r, th = S*(.012 + .13*u), u*5.2*math.pi\n        spiral.append((c + r*math.cos(th), c + r*math.sin(th)))\n    d.line(spiral, fill=(128, 18, 70, 255), width=6, joint='curve')\n    d.line([(x-3, y-3) for x, y in spiral], fill=(255, 190, 212, 255), width=2)\n    return im\n\nroses = [make_rose() for _ in range(6)]\n\ndef leaf(im, x, y, ang, L):\n    d = ImageDraw.Draw(im)\n    ux, uy = math.cos(ang), math.sin(ang)\n    top, bottom = [], []\n    for j in range(13):\n        u = j/12\n        w = math.sin(math.pi*u)*L*.27\n        top.append((x+ux*L*u - uy*w, y+uy*L*u + ux*w))\n        bottom.append((x+ux*L*u + uy*w, y+uy*L*u - ux*w))\n    d.polygon(top + bottom[::-1], fill=(30, 104, 48, 255))\n    d.line((x, y, x+ux*L*.9, y+uy*L*.9), fill=(98, 170, 96, 255), width=2)\n\ndef zigzag(d, x0, x1, y, depth, amp, n=11):\n    pts = []\n    for i in range(n*2+1):\n        u = i/(n*2)\n        pts.append((x0+(x1-x0)*u, y + depth*math.sin(math.pi*u) - (amp if i % 2 else 0)))\n    return pts\n\n# ---------- wrap, roses, bow ----------\ndef make_parts():\n    im = Image.new('RGBA', (W, H))\n    blooms = []\n    d = ImageDraw.Draw(im)\n    gold, paper = (240, 198, 92, 255), (24, 21, 28, 255)\n    back = zigzag(d, 70, 650, 420, -200, 62)\n    d.polygon(back + [(420, 800), (300, 800)], fill=paper)\n    d.line(back, fill=gold, width=8, joint='curve')\n    back_layer = im\n    im = Image.new('RGBA', (W, H))\n    spots = []\n    for i in range(50):                                   # dome of roses\n        r = math.sqrt((i+.5)/50); th = i*2.39996\n        spots.append((360 + 232*r*math.cos(th), 420 + 150*r*math.sin(th) - 52*(1-r*r), r))\n    for i in range(16):\n        a = -math.pi + i*2*math.pi/16\n        leaf(im, 360+205*math.cos(a), 410+125*math.sin(a), a + random.uniform(-.3, .3), 95)\n    for x, y, r in sorted(spots, key=lambda p: p[1]):\n        size = int(random.uniform(116, 130)*(1.04 - .1*r))\n        rose = random.choice(roses).rotate(random.uniform(0, 360), Image.BICUBIC)\n        rose = rose.resize((size, size), Image.LANCZOS)\n        shade = Image.new('RGBA', (size+40, size+40), (40, 0, 20, 0))\n        mask = Image.new('L', shade.size)\n        mask.paste(rose.getchannel('A').point(lambda a: int(a*.85)), (20, 20))\n        shade.putalpha(mask.filter(ImageFilter.GaussianBlur(7)))\n        shade.alpha_composite(rose, (20, 12))\n        blooms.append((x, y, r, shade))\n    leaves, im = im, Image.new('RGBA', (W, H))\n    d = ImageDraw.Draw(im)\n    front = zigzag(d, 82, 638, 430, 172, 66)\n    cone = front + [(425, 805), (295, 805)]\n    d.polygon(cone, fill=paper)\n    for i in range(0, 23):                                # paper pleats\n        x, y = front[i]\n        d.line((x, y, 305 + i*5, 800), fill=(56, 50, 66, 255), width=4 if i % 2 else 2)\n    d.line(front, fill=gold, width=9, joint='curve')\n    d.line([(x, y+22) for x, y in front], fill=(176, 134, 52, 255), width=3, joint='curve')\n    d.polygon([(312, 800), (408, 800), (470, 900), (250, 900)], fill=paper)\n    front_layer, im = im, Image.new('RGBA', (W, H))\n    d = ImageDraw.Draw(im)\n    for sign in (-1, 1):                                  # satin bow\n        for k, col in enumerate([(110, 0, 24), (190, 14, 45), (232, 40, 66)]):\n            loop = []\n            for j in range(60):\n                t = j/59*2*math.pi\n                px = 58*(1-math.cos(t)); py = 40*math.sin(t)*math.sin(t/2)\n                loop.append((360+sign*px, 795 + py - px*.12))\n            d.line(loop, fill=col+(255,), width=28-k*9, joint='curve')\n        tail = [(360, 800), (360+sign*42, 850), (360+sign*84, 912)]\n        d.line(tail, fill=(190, 14, 45, 255), width=26, joint='curve')\n        d.line(tail, fill=(232, 40, 66, 255), width=10, joint='curve')\n    d.ellipse((334, 772, 386, 822), fill=(214, 24, 55, 255), outline=gold, width=4)\n    return back_layer, leaves, blooms, front_layer, im\n\n# ---------- background ----------\ndef make_background():\n    y, x = np.mgrid[0:H, 0:W]\n    bg = np.zeros((H, W, 3)) + [8, 5, 14]\n    dist = np.hypot(x-150, y-150)\n    bg += np.exp(-np.maximum(dist-95, 0)/45)[..., None]*[90, 90, 110]\n    moon = Image.fromarray(np.clip(bg, 0, 255).astype(np.uint8))\n    d = ImageDraw.Draw(moon)\n    d.ellipse((55, 55, 245, 245), fill=(232, 232, 238))\n    for _ in range(45):\n        a, r, s = random.uniform(0, 6.3), random.uniform(0, 75), random.uniform(4, 17)\n        px, py = 150+r*math.cos(a), 150+r*math.sin(a)\n        d.ellipse((px-s, py-s, px+s, py+s), fill=mix((232, 232, 238), (190, 190, 205), random.random()))\n    return moon.filter(ImageFilter.GaussianBlur(1.2)).convert('RGBA')\n\nbackground = make_background()\nback, leaves, blooms, front, bow = make_parts()\n\npetals = [(random.uniform(0, W), random.uniform(0, 1000), random.uniform(40, 100),\n           random.uniform(5, 11), random.uniform(0, 6.3)) for _ in range(55)]\n\ndef find_font(size):\n    for name in ('consola.ttf', 'Menlo.ttc', 'DejaVuSansMono.ttf'):\n        try: return ImageFont.truetype(name, size)\n        except OSError: pass\n    return ImageFont.load_default()\n\nmono = find_font(16)\ncode = open(__file__, encoding='utf-8').read().split('\\n')\ntotal = sum(len(l)+1 for l in code)\n\ndef frame(n):\n    t = n/FPS\n    img = background.copy()\n    scene = Image.new('RGBA', (W, H))\n    def unfold(layer, p):                                 # opens from the knot\n        if p <= 0: return\n        if p < 1:\n            k = ease(p)\n            small = layer.resize((max(1, int(W*k)), max(1, int(H*(.4+.6*k)))), Image.BICUBIC)\n            layer = Image.new('RGBA', (W, H))\n            layer.paste(small, (int(360-360*k), int(800-800*(.4+.6*k))))\n        scene.alpha_composite(layer)\n    unfold(back, (t-.3)/1.8)\n    unfold(leaves, (t-2.0)/1.2)\n    for x, y, r, sprite in blooms:                        # centre blooms first\n        p = clamp((t - 2.8 - r*4.6)/1.3)\n        if p <= 0: continue\n        if p < 1:\n            k = 1 + 2.2*(p-1)**3 + 1.2*(p-1)**2           # little bounce\n            size = max(2, int(sprite.width*k))\n            sprite = sprite.rotate(160*(1-ease(p)), Image.BICUBIC).resize((size, size), Image.BICUBIC)\n        scene.alpha_composite(sprite, (int(x-sprite.width/2), int(y-sprite.height/2)))\n    unfold(front, (t-1.0)/1.8)\n    tie = ease((t-8.6)/1.4)                               # bow opens sideways\n    if tie > 0:\n        half = int(20 + 340*tie)\n        part = bow.crop((360-half, 740, 360+half, 940))\n        scene.alpha_composite(part, (360-half, 740))\n    sway = 3.5*math.sin((t-10)*1.6)*ease((t-10)/1.5)      # gentle swing\n    img.alpha_composite(scene.rotate(sway, Image.BICUBIC, center=(360, 800)))\n    d = ImageDraw.Draw(img, 'RGBA')\n    for k in range(40):                                   # twinkles\n        sx, sy = (k*197) % 620 + 50, (k*331) % 560 + 150\n        glow = max(0, math.sin(t*4 + k*1.7))**8 * ease((t-9)/1)\n        if glow > .05:\n            s = 10*glow\n            d.line((sx-s, sy, sx+s, sy), fill=(255, 240, 200, int(255*glow)), width=2)\n            d.line((sx, sy-s, sx, sy+s), fill=(255, 240, 200, int(255*glow)), width=2)\n    d = ImageDraw.Draw(img, 'RGBA')\n    for x, y, speed, s, ph in petals:                     # falling petals\n        px = x + 30*math.sin(t*1.7+ph)\n        py = (y + speed*t) % 1000 - 30\n        w = s*(.35 + .65*abs(math.sin(t*3+ph)))\n        d.ellipse((px-w, py-s*.7, px+w, py+s*.7), fill=(246, 124, 170, int(230*ease((t-2)/2))))\n    d.rectangle((0, 950, W, H), fill=(5, 4, 9, 255))\n    left, typed = int(total*clamp(t/14)), []\n    for i, line in enumerate(code, 1):                    # code typing itself\n        if left <= 0: break\n        typed.append((i, line[:left])); left -= len(line)+1\n    for row, (i, line) in enumerate(typed[-15:]):\n        d.text((12, 965+row*20), f'{i:3}', font=mono, fill=(110, 100, 120))\n        d.text((55, 965+row*20), line, font=mono, fill=(255, 196, 218))\n    return img.convert('RGB')\n\nif __name__ == '__main__':\n    ff = subprocess.Popen(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24',\n        '-s', f'{W}x{H}', '-r', str(FPS), '-i', '-', '-c:v', 'libx264', '-crf', '18',\n        '-pix_fmt', 'yuv420p', 'bouquet_bloom.mp4'], stdin=subprocess.PIPE)\n    for n in range(FRAMES):\n        ff.stdin.write(frame(n).tobytes())\n        if n % 30 == 0: print(f'{n}/{FRAMES}')\n    ff.stdin.close(); ff.wait()\n    print('done: bouquet_bloom.mp4')\n";</script>
+<script>// Python's random.Random(7) reproduced bit-for-bit (MT19937 + init_by_array),
+// so the bouquet's roses, leaves, craters and petals are identical to the script.
+(function (root) {
+  'use strict';
+
+  function PyRandom(seed) {
+    this.mt = new Uint32Array(624);
+    this.mti = 624;
+    var key = [];
+    var n = Math.abs(Math.trunc(seed));
+    while (n > 0) {
+      key.push(n % 4294967296);
+      n = Math.floor(n / 4294967296);
+    }
+    if (key.length === 0) key = [0];
+    this.initByArray(key);
+  }
+
+  PyRandom.prototype.initGenrand = function (s) {
+    var mt = this.mt;
+    mt[0] = s >>> 0;
+    for (var i = 1; i < 624; i++) {
+      var x = mt[i - 1] ^ (mt[i - 1] >>> 30);
+      mt[i] = (Math.imul(1812433253, x) + i) >>> 0;
+    }
+    this.mti = 624;
+  };
+
+  PyRandom.prototype.initByArray = function (key) {
+    this.initGenrand(19650218);
+    var mt = this.mt;
+    var i = 1, j = 0;
+    var k = Math.max(624, key.length);
+    for (; k; k--) {
+      var x = mt[i - 1] ^ (mt[i - 1] >>> 30);
+      mt[i] = (((mt[i] ^ Math.imul(x, 1664525)) >>> 0) + key[j] + j) >>> 0;
+      i++; j++;
+      if (i >= 624) { mt[0] = mt[623]; i = 1; }
+      if (j >= key.length) j = 0;
+    }
+    for (k = 623; k; k--) {
+      var y = mt[i - 1] ^ (mt[i - 1] >>> 30);
+      mt[i] = (((mt[i] ^ Math.imul(y, 1566083941)) >>> 0) - i) >>> 0;
+      i++;
+      if (i >= 624) { mt[0] = mt[623]; i = 1; }
+    }
+    mt[0] = 0x80000000;
+  };
+
+  PyRandom.prototype.genrandUint32 = function () {
+    var mt = this.mt, y;
+    if (this.mti >= 624) {
+      var kk = 0;
+      for (; kk < 227; kk++) {
+        y = (mt[kk] & 0x80000000) | (mt[kk + 1] & 0x7fffffff);
+        mt[kk] = (mt[kk + 397] ^ (y >>> 1) ^ (y & 1 ? 0x9908b0df : 0)) >>> 0;
+      }
+      for (; kk < 623; kk++) {
+        y = (mt[kk] & 0x80000000) | (mt[kk + 1] & 0x7fffffff);
+        mt[kk] = (mt[kk - 227] ^ (y >>> 1) ^ (y & 1 ? 0x9908b0df : 0)) >>> 0;
+      }
+      y = (mt[623] & 0x80000000) | (mt[0] & 0x7fffffff);
+      mt[623] = (mt[396] ^ (y >>> 1) ^ (y & 1 ? 0x9908b0df : 0)) >>> 0;
+      this.mti = 0;
+    }
+    y = mt[this.mti++];
+    y ^= y >>> 11;
+    y = (y ^ ((y << 7) & 0x9d2c5680)) >>> 0;
+    y = (y ^ ((y << 15) & 0xefc60000)) >>> 0;
+    y ^= y >>> 18;
+    return y >>> 0;
+  };
+
+  // random.random()
+  PyRandom.prototype.random = function () {
+    var a = this.genrandUint32() >>> 5;
+    var b = this.genrandUint32() >>> 6;
+    return (a * 67108864.0 + b) * (1.0 / 9007199254740992.0);
+  };
+
+  // random.uniform(a, b)
+  PyRandom.prototype.uniform = function (a, b) {
+    return a + (b - a) * this.random();
+  };
+
+  // random.getrandbits(k), k <= 32 (CPython fast path: uint32 >> (32 - k))
+  PyRandom.prototype.getrandbits = function (k) {
+    if (k <= 32) return this.genrandUint32() >>> (32 - k);
+    var v = 0;
+    var need = k;
+    while (need > 0) {
+      var take = Math.min(32, need);
+      var word = this.genrandUint32() >>> (32 - take);
+      v = v * Math.pow(2, take) + word;
+      need -= take;
+    }
+    return v;
+  };
+
+  // random._randbelow(n) via getrandbits
+  PyRandom.prototype.randbelow = function (n) {
+    if (n <= 0) return 0;
+    var k = n.toString(2).length;
+    var r = this.getrandbits(k);
+    while (r >= n) r = this.getrandbits(k);
+    return r;
+  };
+
+  // random.choice(seq)
+  PyRandom.prototype.choice = function (seq) {
+    return seq[this.randbelow(seq.length)];
+  };
+
+  if (typeof module !== 'undefined' && module.exports) module.exports = PyRandom;
+  else root.PyRandom = PyRandom;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+</script>
+<script>// bouquet_bloom.py -> live canvas. Same stage, palette, timings, layer order and easing.
+(function () {
+  'use strict';
+
+  var W = 720, H = 1280, FPS = 30, FRAMES = 450;
+
+  var rnd = new PyRandom(7);
+
+  // ---------- small helpers (mirror the Python) ----------
+  function clamp(x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
+  function ease(x) { x = clamp(x); return x * x * (3 - 2 * x); }
+  function mix(a, b, t) {
+    return [Math.trunc(a[0] + (b[0] - a[0]) * t),
+            Math.trunc(a[1] + (b[1] - a[1]) * t),
+            Math.trunc(a[2] + (b[2] - a[2]) * t)];
+  }
+  function rgb(c) { return 'rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')'; }
+  function rgba(c, a) { return 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + a + ')'; }
+
+  var Q = 1;
+
+  function makeLayer(w, h) {
+    var c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(w * Q));
+    c.height = Math.max(1, Math.round(h * Q));
+    var x = c.getContext('2d');
+    x.setTransform(Q, 0, 0, Q, 0, 0);
+    x.imageSmoothingEnabled = true;
+    x.imageSmoothingQuality = 'high';
+    return { c: c, x: x, w: c.width / Q, h: c.height / Q };
+  }
+
+  function pathFrom(g, pts, cx, cy, s) {
+    g.beginPath();
+    for (var i = 0; i < pts.length; i++) {
+      var x = cx === undefined ? pts[i][0] : cx + (pts[i][0] - cx) * s;
+      var y = cy === undefined ? pts[i][1] : cy + (pts[i][1] - cy) * s;
+      if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
+    }
+    g.closePath();
+  }
+
+  function strokePath(g, pts) {
+    if (!pts.length) return;
+    g.beginPath();
+    g.moveTo(pts[0][0], pts[0][1]);
+    for (var i = 1; i < pts.length; i++) g.lineTo(pts[i][0], pts[i][1]);
+    g.stroke();
+  }
+
+  // PIL's GaussianBlur(radius) uses sigma = radius. A canvas blur filter gives
+  // sigma = 0.526 * radius (measured), so scale the radius to land on the same sigma.
+  function blurPx(r) { return (r / 0.526).toFixed(2) + 'px'; }
+
+
+  // Lanczos3 downscale (PIL's LANCZOS keeps fine detail that a plain
+  // bilinear/box downscale smears away, which matters for the petal lines).
+  function lanczos3(x) {
+    if (x === 0) return 1;
+    if (x <= -3 || x >= 3) return 0;
+    var px = Math.PI * x;
+    return (3 * Math.sin(px) * Math.sin(px / 3)) / (px * px);
+  }
+
+  function planTaps(dst, ratio, srcLen) {
+    var idx = [], wts = [], counts = [];
+    for (var i = 0; i < dst; i++) {
+      var c = (i + 0.5) * ratio - 0.5, sup = 3 * ratio;
+      var lo = Math.ceil(c - sup), hi = Math.floor(c + sup);
+      var ii = [], ww = [], sum = 0;
+      for (var k = lo; k <= hi; k++) {
+        var w = lanczos3((k - c) / ratio);
+        ii.push(k < 0 ? 0 : (k >= srcLen ? srcLen - 1 : k));
+        ww.push(w);
+        sum += w;
+      }
+      if (sum !== 0) for (var q = 0; q < ww.length; q++) ww[q] /= sum;
+      idx.push(ii); wts.push(ww); counts.push(ii.length);
+    }
+    return { idx: idx, wts: wts, n: counts };
+  }
+
+  function resizeLanczos(srcCanvas, dw, dh) {
+    var sw = srcCanvas.width, sh = srcCanvas.height;
+    var sd = srcCanvas.getContext('2d').getImageData(0, 0, sw, sh).data;
+    var hp = planTaps(dw, sw / dw, sw);
+    var vp = planTaps(dh, sh / dh, sh);
+    var tmp = new Float32Array(dw * sh * 4);
+    var x, y, t, o, to, w;
+    for (y = 0; y < sh; y++) {
+      var rowOff = y * sw * 4;
+      for (x = 0; x < dw; x++) {
+        var idx = hp.idx[x], wts = hp.wts[x], n = hp.n[x];
+        var r = 0, g = 0, b = 0, a = 0;
+        for (t = 0; t < n; t++) {
+          o = rowOff + idx[t] * 4;
+          w = wts[t];
+          var al = sd[o + 3];
+          r += sd[o] * al * w; g += sd[o + 1] * al * w; b += sd[o + 2] * al * w; a += al * w;
+        }
+        to = (y * dw + x) * 4;
+        tmp[to] = r; tmp[to + 1] = g; tmp[to + 2] = b; tmp[to + 3] = a;
+      }
+    }
+    var out = document.createElement('canvas');
+    out.width = dw; out.height = dh;
+    var octx = out.getContext('2d');
+    var img = octx.createImageData(dw, dh);
+    var od = img.data;
+    for (y = 0; y < dh; y++) {
+      var idx2 = vp.idx[y], wts2 = vp.wts[y], n2 = vp.n[y];
+      for (x = 0; x < dw; x++) {
+        var r2 = 0, g2 = 0, b2 = 0, a2 = 0;
+        for (t = 0; t < n2; t++) {
+          o = (idx2[t] * dw + x) * 4;
+          w = wts2[t];
+          r2 += tmp[o] * w; g2 += tmp[o + 1] * w; b2 += tmp[o + 2] * w; a2 += tmp[o + 3] * w;
+        }
+        to = (y * dw + x) * 4;
+        if (a2 > 0.5) {
+          od[to] = r2 / a2; od[to + 1] = g2 / a2; od[to + 2] = b2 / a2;
+          od[to + 3] = Math.min(255, a2);
+        }
+      }
+    }
+    octx.putImageData(img, 0, 0);
+    return out;
+  }
+
+  // ---------- one rose: layers of shaded petals ----------
+  function makeRose(S) {
+    S = S || 240;
+    var L = makeLayer(S, S), g = L.x;
+    var c = S / 2, layers = 7;
+    for (var i = 0; i < layers; i++) {
+      var f = i / (layers - 1);
+      var R = S * 0.47 * (1 - 0.82 * f);
+      var n = i < 4 ? 5 : 3;
+      var base = rnd.uniform(0, 6.3) + i * 1.1;
+      for (var k = 0; k < n; k++) {
+        var a = base + k * 2 * Math.PI / n + rnd.uniform(-0.15, 0.15);
+        var span = 2 * Math.PI / n * 1.35;
+        var pts = [[c, c]];
+        for (var j = 0; j < 25; j++) {
+          var u = j / 24;
+          var th = a - span / 2 + span * u;
+          var r = R * (0.72 + 0.28 * Math.pow(Math.sin(Math.PI * u), 0.5) + 0.025 * Math.sin(u * 14));
+          pts.push([c + r * Math.cos(th), c + r * Math.sin(th)]);
+        }
+        // soft drop shadow behind the petal
+        g.save();
+        g.filter = 'blur(' + blurPx(5) + ')';
+        g.fillStyle = 'rgba(60,0,30,' + (150 / 255).toFixed(4) + ')';
+        pathFrom(g, pts);
+        g.fill();
+        g.restore();
+
+        var light = 0.5 + 0.5 * Math.cos(a + 2.2);          // light from top-left
+        var edge = mix([208, 62, 118], [255, 180, 205], light);
+        var deep = mix([112, 14, 62], [196, 52, 108], light);
+        for (var s = 0; s < 10; s++) {                       // soft gradient
+          var q = 1 - s * 0.085;
+          g.fillStyle = rgb(mix(edge, deep, s / 9));
+          pathFrom(g, pts, c, c, q);
+          g.fill();
+        }
+        g.strokeStyle = 'rgba(255,216,229,' + (235 / 255).toFixed(4) + ')';
+        g.lineWidth = 3;
+        g.lineJoin = 'round';
+        g.lineCap = 'round';
+        strokePath(g, pts.slice(1));
+      }
+    }
+    // tight centre
+    var spiral = [];
+    for (var m = 0; m < 90; m++) {
+      var uu = m / 89;
+      var rr = S * (0.012 + 0.13 * uu), tt = uu * 5.2 * Math.PI;
+      spiral.push([c + rr * Math.cos(tt), c + rr * Math.sin(tt)]);
+    }
+    g.lineJoin = 'round';
+    g.lineCap = 'round';
+    g.strokeStyle = 'rgba(128,18,70,1)';
+    g.lineWidth = 6;
+    strokePath(g, spiral);
+    g.strokeStyle = 'rgba(255,190,212,1)';
+    g.lineWidth = 2;
+    strokePath(g, spiral.map(function (p) { return [p[0] - 3, p[1] - 3]; }));
+    return L;
+  }
+
+  function leaf(g, x, y, ang, L) {
+    var ux = Math.cos(ang), uy = Math.sin(ang);
+    var top = [], bottom = [];
+    for (var j = 0; j < 13; j++) {
+      var u = j / 12;
+      var w = Math.sin(Math.PI * u) * L * 0.27;
+      top.push([x + ux * L * u - uy * w, y + uy * L * u + ux * w]);
+      bottom.push([x + ux * L * u + uy * w, y + uy * L * u - ux * w]);
+    }
+    g.fillStyle = 'rgb(30,104,48)';
+    pathFrom(g, top.concat(bottom.reverse()));
+    g.fill();
+    g.strokeStyle = 'rgb(98,170,96)';
+    g.lineWidth = 2;
+    g.beginPath();
+    g.moveTo(x, y);
+    g.lineTo(x + ux * L * 0.9, y + uy * L * 0.9);
+    g.stroke();
+  }
+
+  function zigzag(x0, x1, y, depth, amp, n) {
+    n = n || 11;
+    var pts = [];
+    for (var i = 0; i <= n * 2; i++) {
+      var u = i / (n * 2);
+      pts.push([x0 + (x1 - x0) * u, y + depth * Math.sin(Math.PI * u) - (i % 2 ? amp : 0)]);
+    }
+    return pts;
+  }
+
+  // ---------- everything the animation draws ----------
+  var roses, background, back, leaves, blooms, front, bow, petals, code, total;
+
+  function makeParts() {
+    var gold = [240, 198, 92], paper = [24, 21, 28];
+
+    // back sheet of paper
+    var L = makeLayer(W, H), g = L.x;
+    var zback = zigzag(70, 650, 420, -200, 62);
+    g.fillStyle = rgb(paper);
+    pathFrom(g, zback.concat([[420, 800], [300, 800]]));
+    g.fill();
+    g.strokeStyle = rgb(gold);
+    g.lineWidth = 8;
+    g.lineJoin = 'round';
+    g.lineCap = 'round';
+    strokePath(g, zback);
+    var backLayer = L;
+
+    // leaves
+    L = makeLayer(W, H); g = L.x;
+    var spots = [];
+    for (var i = 0; i < 50; i++) {
+      var r = Math.sqrt((i + 0.5) / 50), th = i * 2.39996;
+      spots.push([360 + 232 * r * Math.cos(th), 420 + 150 * r * Math.sin(th) - 52 * (1 - r * r), r]);
+    }
+    for (var q = 0; q < 16; q++) {
+      var a = -Math.PI + q * 2 * Math.PI / 16;
+      leaf(g, 360 + 205 * Math.cos(a), 410 + 125 * Math.sin(a), a + rnd.uniform(-0.3, 0.3), 95);
+    }
+    var leavesLayer = L;
+
+    // dome of roses
+    var bloomList = [];
+    var sorted = spots.slice().sort(function (p, q2) { return p[1] - q2[1]; });
+    for (var b = 0; b < sorted.length; b++) {
+      var x = sorted[b][0], y = sorted[b][1], rr = sorted[b][2];
+      var size = Math.trunc(rnd.uniform(116, 130) * (1.04 - 0.1 * rr));
+      var rose = rnd.choice(roses);
+      var deg = rnd.uniform(0, 360);
+
+      var rot = makeLayer(240, 240);
+      rot.x.translate(120, 120);
+      rot.x.rotate(-deg * Math.PI / 180);
+      rot.x.drawImage(rose.c, -120, -120, 240, 240);
+      var pw = Math.max(2, Math.round(size * Q));
+      rot = { c: resizeLanczos(rot.c, pw, pw), x: null, w: pw / Q, h: pw / Q };
+      rot.x = rot.c.getContext('2d');
+      rot.x.setTransform(Q, 0, 0, Q, 0, 0);
+
+      var sprite = makeLayer(size + 40, size + 40);
+      var tint = makeLayer(size, size);
+      tint.x.drawImage(rot.c, 0, 0, size, size);
+      tint.x.globalCompositeOperation = 'source-in';
+      tint.x.fillStyle = 'rgb(40,0,20)';
+      tint.x.fillRect(0, 0, size, size);
+
+      sprite.x.save();
+      sprite.x.filter = 'blur(' + blurPx(7) + ')';
+      sprite.x.globalAlpha = 0.85;
+      sprite.x.drawImage(tint.c, 20, 20, size, size);
+      sprite.x.restore();
+      sprite.x.drawImage(rot.c, 20, 12, size, size);
+
+      bloomList.push({ x: x, y: y, r: rr, L: sprite, size: size });
+    }
+
+    // front sheet with pleats
+    L = makeLayer(W, H); g = L.x;
+    var zf = zigzag(82, 638, 430, 172, 66);
+    g.fillStyle = rgb(paper);
+    pathFrom(g, zf.concat([[425, 805], [295, 805]]));
+    g.fill();
+    for (var p = 0; p < 23; p++) {
+      var px = zf[p][0], py = zf[p][1];
+      g.strokeStyle = 'rgb(56,50,66)';
+      g.lineWidth = p % 2 ? 4 : 2;
+      g.beginPath();
+      g.moveTo(px, py);
+      g.lineTo(305 + p * 5, 800);
+      g.stroke();
+    }
+    g.strokeStyle = rgb(gold);
+    g.lineWidth = 9;
+    g.lineJoin = 'round';
+    g.lineCap = 'round';
+    strokePath(g, zf);
+    g.strokeStyle = 'rgb(176,134,52)';
+    g.lineWidth = 3;
+    strokePath(g, zf.map(function (pt) { return [pt[0], pt[1] + 22]; }));
+    g.fillStyle = rgb(paper);
+    pathFrom(g, [[312, 800], [408, 800], [470, 900], [250, 900]]);
+    g.fill();
+    var frontLayer = L;
+
+    // satin bow
+    L = makeLayer(W, H); g = L.x;
+    var cols = [[110, 0, 24], [190, 14, 45], [232, 40, 66]];
+    var signs = [-1, 1];
+    for (var si = 0; si < 2; si++) {
+      var sign = signs[si];
+      for (var kk = 0; kk < 3; kk++) {
+        var loop = [];
+        for (var jj = 0; jj < 60; jj++) {
+          var t = jj / 59 * 2 * Math.PI;
+          var lx = 58 * (1 - Math.cos(t));
+          var ly = 40 * Math.sin(t) * Math.sin(t / 2);
+          loop.push([360 + sign * lx, 795 + ly - lx * 0.12]);
+        }
+        g.strokeStyle = rgb(cols[kk]);
+        g.lineWidth = 28 - kk * 9;
+        g.lineJoin = 'round';
+        g.lineCap = 'round';
+        strokePath(g, loop);
+      }
+      var tail = [[360, 800], [360 + sign * 42, 850], [360 + sign * 84, 912]];
+      g.strokeStyle = 'rgb(190,14,45)';
+      g.lineWidth = 26;
+      strokePath(g, tail);
+      g.strokeStyle = 'rgb(232,40,66)';
+      g.lineWidth = 10;
+      strokePath(g, tail);
+    }
+    g.fillStyle = 'rgb(214,24,55)';
+    g.strokeStyle = rgb(gold);
+    g.lineWidth = 4;
+    g.beginPath();
+    g.ellipse(360, 797, 26, 25, 0, 0, 2 * Math.PI);
+    g.fill();
+    g.stroke();
+    var bowLayer = L;
+
+    return { back: backLayer, leaves: leavesLayer, blooms: bloomList, front: frontLayer, bow: bowLayer };
+  }
+
+  function makeBackground() {
+    var L = makeLayer(W, H), g = L.x;
+    g.fillStyle = 'rgb(8,5,14)';
+    g.fillRect(0, 0, W, H);
+
+    // moonlight glow: exp(-max(dist-95,0)/45) * [90,90,110], added to the base
+    var grd = g.createRadialGradient(150, 150, 0, 150, 150, 420);
+    var stops = [[0, 1], [95, 1], [140, Math.exp(-1)], [185, Math.exp(-2)],
+                 [230, Math.exp(-3)], [300, Math.exp(-4.55)], [420, 0]];
+    for (var i = 0; i < stops.length; i++) {
+      grd.addColorStop(Math.min(1, stops[i][0] / 420), 'rgba(90,90,110,' + stops[i][1].toFixed(4) + ')');
+    }
+    g.save();
+    g.globalCompositeOperation = 'lighter';
+    g.fillStyle = grd;
+    g.fillRect(0, 0, W, H);
+    g.restore();
+
+    g.fillStyle = 'rgb(232,232,238)';
+    g.beginPath();
+    g.ellipse(150, 150, 95, 95, 0, 0, 2 * Math.PI);
+    g.fill();
+    for (var k = 0; k < 45; k++) {
+      var a = rnd.uniform(0, 6.3), r = rnd.uniform(0, 75), s = rnd.uniform(4, 17);
+      var px = 150 + r * Math.cos(a), py = 150 + r * Math.sin(a);
+      g.fillStyle = rgb(mix([232, 232, 238], [190, 190, 205], rnd.random()));
+      g.beginPath();
+      g.ellipse(px, py, s, s, 0, 0, 2 * Math.PI);
+      g.fill();
+    }
+
+    var soft = makeLayer(W, H);
+    soft.x.filter = 'blur(' + blurPx(1.2) + ')';
+    soft.x.drawImage(L.c, 0, 0, W, H);
+    return soft;
+  }
+
+  // ---------- one frame ----------
+  function render(n) {
+    var t = n / FPS;
+    var g = mctx;
+
+    g.setTransform(Q, 0, 0, Q, 0, 0);
+    g.globalAlpha = 1;
+    g.globalCompositeOperation = 'source-over';
+    g.filter = 'none';
+    g.drawImage(background.c, 0, 0, W, H);
+
+    // the bouquet sways as one piece, about the knot
+    var sway = 3.5 * Math.sin((t - 10) * 1.6) * ease((t - 10) / 1.5);
+    g.save();
+    g.translate(360, 800);
+    g.rotate(-sway * Math.PI / 180);
+    g.translate(-360, -800);
+
+    unfold(g, back, (t - 0.3) / 1.8);
+    unfold(g, leaves, (t - 2.0) / 1.2);
+
+    for (var i = 0; i < blooms.length; i++) {                 // centre blooms first
+      var b = blooms[i];
+      var p = clamp((t - 2.8 - b.r * 4.6) / 1.3);
+      if (p <= 0) continue;
+      var k = 1, ang = 0;
+      if (p < 1) {
+        k = 1 + 2.2 * Math.pow(p - 1, 3) + 1.2 * Math.pow(p - 1, 2);   // little bounce
+        ang = 160 * (1 - ease(p));
+      }
+      var w = Math.max(2, Math.trunc(b.L.w * k));
+      var x0 = Math.trunc(b.x - w / 2), y0 = Math.trunc(b.y - w / 2);
+      g.save();
+      g.translate(x0 + w / 2, y0 + w / 2);
+      if (ang) g.rotate(-ang * Math.PI / 180);
+      g.drawImage(b.L.c, -w / 2, -w / 2, w, w);
+      g.restore();
+    }
+
+    unfold(g, front, (t - 1.0) / 1.8);
+
+    var tie = ease((t - 8.6) / 1.4);                          // bow opens sideways
+    if (tie > 0) {
+      var half = Math.trunc(20 + 340 * tie);
+      g.save();
+      g.beginPath();
+      g.rect(360 - half, 740, half * 2, 200);
+      g.clip();
+      g.drawImage(bow.c, 0, 0, W, H);
+      g.restore();
+    }
+    g.restore();
+
+    // twinkles
+    g.lineWidth = 2;
+    for (var kk = 0; kk < 40; kk++) {
+      var sx = (kk * 197) % 620 + 50, sy = (kk * 331) % 560 + 150;
+      var glow = Math.pow(Math.max(0, Math.sin(t * 4 + kk * 1.7)), 8) * ease((t - 9) / 1);
+      if (glow > 0.05) {
+        var s = 10 * glow;
+        g.strokeStyle = 'rgba(255,240,200,' + glow.toFixed(3) + ')';
+        g.beginPath();
+        g.moveTo(sx - s, sy); g.lineTo(sx + s, sy);
+        g.moveTo(sx, sy - s); g.lineTo(sx, sy + s);
+        g.stroke();
+      }
+    }
+
+    // falling petals
+    var alpha = 230 * ease((t - 2) / 2) / 255;
+    for (var pi = 0; pi < petals.length; pi++) {
+      var pt = petals[pi];
+      var px = pt[0] + 30 * Math.sin(t * 1.7 + pt[4]);
+      var py = ((pt[1] + pt[2] * t) % 1000) - 30;
+      var pw = pt[3] * (0.35 + 0.65 * Math.abs(Math.sin(t * 3 + pt[4])));
+      g.fillStyle = 'rgba(246,124,170,' + alpha.toFixed(3) + ')';
+      g.beginPath();
+      g.ellipse(px, py, pw, pt[3] * 0.7, 0, 0, 2 * Math.PI);
+      g.fill();
+    }
+
+    // code window typing its own source
+    g.fillStyle = 'rgb(5,4,9)';
+    g.fillRect(0, 950, W, H - 950);
+    var left = Math.trunc(total * clamp(t / 14));
+    var typed = [];
+    for (var li = 0; li < code.length; li++) {
+      if (left <= 0) break;
+      typed.push([li + 1, code[li].slice(0, left)]);
+      left -= code[li].length + 1;
+    }
+    var rows = typed.slice(-15);
+    g.font = '16px "DejaVu Sans Mono", "Menlo", "Consolas", "Liberation Mono", monospace';
+    g.textBaseline = 'top';
+    g.textAlign = 'left';
+    for (var r = 0; r < rows.length; r++) {
+      var y = 965 + r * 20;
+      g.fillStyle = 'rgb(110,100,120)';
+      g.fillText(String(rows[r][0]).padStart(3, ' '), 12, y);
+      g.fillStyle = 'rgb(255,196,218)';
+      g.fillText(rows[r][1], 55, y);
+    }
+  }
+
+  function unfold(g, L, p) {
+    if (p <= 0) return;
+    if (p < 1) {
+      var k = ease(p);
+      g.save();
+      g.translate(360, 800);
+      g.scale(k, 0.4 + 0.6 * k);
+      g.translate(-360, -800);
+      g.drawImage(L.c, 0, 0, W, H);
+      g.restore();
+    } else {
+      g.drawImage(L.c, 0, 0, W, H);
+    }
+  }
+
+  // ---------- boot ----------
+  var canvas, mctx, still = null;
+
+  function build(q) {
+    Q = q;
+    rnd = new PyRandom(7);
+    roses = [];
+    for (var i = 0; i < 6; i++) roses.push(makeRose(240));
+    background = makeBackground();
+    var parts = makeParts();
+    back = parts.back; leaves = parts.leaves; blooms = parts.blooms;
+    front = parts.front; bow = parts.bow;
+
+    petals = [];
+    for (var p = 0; p < 55; p++) {
+      petals.push([rnd.uniform(0, W), rnd.uniform(0, 1000), rnd.uniform(40, 100),
+                   rnd.uniform(5, 11), rnd.uniform(0, 6.3)]);
+    }
+
+    canvas.width = Math.round(W * Q);
+    canvas.height = Math.round(H * Q);
+    mctx = canvas.getContext('2d');
+  }
+
+  function fit() {
+    var vw = window.innerWidth, vh = window.innerHeight;
+    var aspect = W / H;
+    var w = Math.min(vw, vh * aspect);
+    var h = Math.min(vh, vw / aspect);
+    canvas.style.width = Math.round(w) + 'px';
+    canvas.style.height = Math.round(h) + 'px';
+  }
+
+  function loop(ts) {
+    if (!startTs) startTs = ts;
+    var n = Math.floor((ts - startTs) / 1000 * FPS) % FRAMES;
+    if (n !== lastN) {
+      render(n);
+      lastN = n;
+      // keep an eye on the phone: if 30 fps is too much, drop the render scale once
+      if (!degraded && n > 20 && n < 60) {
+        var now = performance.now();
+        slowSum += now - frameStart; slowCount++;
+        frameStart = now;
+        if (slowCount === 30) {
+          if (slowSum / slowCount > 34 && Q > 1) {
+            degraded = true;
+            build(Math.max(1, Q * 0.65));
+            fit();
+          }
+        }
+      }
+    }
+    requestAnimationFrame(loop);
+  }
+
+  var startTs = 0, lastN = -1, degraded = false, slowSum = 0, slowCount = 0, frameStart = 0;
+
+  function start() {
+    var m = /[?&]t=([0-9.]+)/.exec(location.search);
+    if (m) { still = Math.min(FRAMES - 1, Math.round(parseFloat(m[1]) * FPS)); }
+
+    canvas = document.getElementById('stage');
+    fit();
+    window.addEventListener('resize', function () { fit(); });
+    window.addEventListener('orientationchange', function () { fit(); });
+
+    var dpr = window.devicePixelRatio || 1;
+    build(Math.min(dpr, 2));
+
+    if (/[?&]spr/.test(location.search)) {
+      mctx.fillStyle = '#000'; mctx.fillRect(0, 0, W, H);
+      mctx.drawImage(blooms[0].L.c, 0, 0, blooms[0].L.w, blooms[0].L.h);
+      return;
+    }
+    if (/[?&]rose/.test(location.search)) {
+      mctx.fillStyle = '#000'; mctx.fillRect(0, 0, W, H);
+      mctx.drawImage(roses[0].c, 0, 0, 240, 240);
+      return;
+    }
+    function go() {
+      if (still !== null) { render(still); return; }
+      frameStart = performance.now();
+      requestAnimationFrame(loop);
+    }
+
+    var srcReady = window.__BOUQUET_SRC__
+      ? Promise.resolve(window.__BOUQUET_SRC__)
+      : fetch('bouquet.py', { cache: 'force-cache' }).then(function (r) { return r.text(); });
+    srcReady
+      .then(function (src) {
+        code = src.split('\n');
+        total = code.reduce(function (a, l) { return a + l.length + 1; }, 0);
+        go();
+      })
+      .catch(function () {
+        code = ['# bouquet_bloom.py']; total = 18;
+        go();
+      });
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+  else start();
+})();
+</script>
+</body>
+</html>
